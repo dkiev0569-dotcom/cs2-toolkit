@@ -35,7 +35,7 @@ q = queue.Queue()
 
 NETPORT = 2121          # параметр запуска: -netconport 2121
 APPLY_KEY, PRAC_KEY = "F10", "F11"   # запасной способ: нажать в игре
-FILES = {"cross": "cs2tk_cross", "autoexec": "cs2tk_conf", "bind": "cs2tk_bind", "prac": "cs2tk_prac"}
+FILES = {"cross": "cs2tk_cross", "autoexec": "cs2tk_conf", "bind": "cs2tk_bind", "prac": "cs2tk_prac", "gfx": "cs2tk_gfx"}
 SAVE = os.path.join(os.environ.get("APPDATA", "."), "cs2toolkit.json")
 MARK_B, MARK_E = "// CS2TK BEGIN", "// CS2TK END"
 
@@ -152,6 +152,27 @@ PRAC = [
     ("Заморозить ботов", "bot_stop 1", 0, None),
     ("Перезапуск раунда", "mp_restartgame 1", 0, None),
 ]
+VIDEO_TIPS = (
+    "КАРТОШКА, НО С ЧЁТКИМИ МОДЕЛЬКАМИ\n"
+    "Настройки → Видео → Дополнительные (названия могут слегка отличаться):\n"
+    "• Детализация моделей и текстур (Model / Texture Detail): ВЫСОКАЯ.\n"
+    "   Они в основном грузят видеопамять, а FPS почти не роняют.\n"
+    "• Boost Player Contrast: ВКЛ. Игроки лучше видны на фоне.\n"
+    "• Качество теней (Shadow Quality): НИЗКОЕ\n"
+    "• Детализация шейдеров и частиц: НИЗКАЯ\n"
+    "• Ambient Occlusion: ВЫКЛ  ·  HDR: Производительность\n"
+    "• Сглаживание (Anti-Aliasing): ВЫКЛ или CMAA2\n"
+    "• Вертикальная синхронизация: ВЫКЛ  ·  NVIDIA Reflex: ВКЛ\n"
+    "Главный прирост FPS даёт именно это меню. Команды ниже дают чуть-чуть."
+)
+GFX = [
+    ("Не ограничивать FPS", "fps_max 0", 1, None),
+    ("Отключить игровые подсказки", "cl_autohelp 0; cl_showhelp 0", 1, None),
+    ("Не засыпать при сворачивании окна", "engine_no_focus_sleep 0", 0, None),
+    ("Убрать трассеры в первом лице", "r_drawtracers_firstperson 0", 0, None),
+    ("Выключить музыку меню и MVP", "snd_menumusic_volume 0; snd_mvp_volume 0", 0, None),
+    ("Показывать FPS", "cl_showfps 1", 0, None),
+]
 BINDS = [
     ("Флешка", "use weapon_flashbang", 1, "x"),
     ("Смок", "use weapon_smokegrenade", 1, "c"),
@@ -173,7 +194,7 @@ class App:
         r.attributes("-topmost", True)
         r.attributes("-alpha", 0.96)
         r.configure(bg=BG, highlightbackground=AC, highlightthickness=1)
-        W, H = 520, 640
+        W, H = 620, 680
         r.geometry(f"{W}x{H}+{r.winfo_screenwidth() - W - 30}+50")
         self.visible = False
         self.status = tk.StringVar(value="Готово. Жми «Применить в игре» или копируй команды.")
@@ -209,6 +230,7 @@ class App:
         self.tab_list("Конфиг", CFG, "autoexec")
         self.tab_list("Практика", PRAC, "prac")
         self.tab_list("Бинды", BINDS, "bind")
+        self.tab_list("Графика", GFX, "gfx", head=VIDEO_TIPS)
         self.tab_link()
         self.show("Прицел")
         self.show_window()
@@ -329,7 +351,7 @@ class App:
     def add_tab(self, name):
         f = tk.Frame(self.body, bg=CARD, highlightbackground="#263040", highlightthickness=1)
         b = tk.Button(self.tabbar, text=name.upper(), command=lambda: self.show(name), relief="flat",
-                      bd=0, font=("Bahnschrift", 9, "bold"), padx=8, pady=5)
+                      bd=0, font=("Bahnschrift", 9, "bold"), padx=6, pady=5)
         b.pack(side="left", padx=1)
         self.tabs[name] = (b, f)
         return f
@@ -488,8 +510,10 @@ class App:
         self.eres.config(text=f"Бонус за проигрыш: {1400 + 500 * (n - 1)} $\n{t}")
 
     # --- списки команд ---
-    def tab_list(self, name, items, kind):
+    def tab_list(self, name, items, kind, head=None):
         f = self.add_tab(name)
+        if head:
+            self.lbl(f, head, color=TX, justify="left", wraplength=580).pack(anchor="w", padx=8, pady=6)
         vs = []
         for lab, cmd, on, key in items:
             v, k = tk.BooleanVar(value=bool(on)), tk.StringVar(value=key or "")
