@@ -13,6 +13,12 @@ if sys.platform != "win32":
 
 import ctypes
 import ctypes.wintypes as wt
+import os
+import re
+import json
+import socket
+import winreg
+from tkinter import filedialog
 
 HOTKEY_VK = 0x70      # F1 (F2 = 0x71, F3 = 0x72 ...)
 BG, CARD, AC = "#0b0f14", "#121821", "#de9b35"
@@ -26,6 +32,65 @@ except Exception:
     pass
 
 q = queue.Queue()
+
+NETPORT = 2121          # параметр запуска: -netconport 2121
+APPLY_KEY, PRAC_KEY = "F10", "F11"   # запасной способ: нажать в игре
+FILES = {"cross": "cs2tk_cross", "autoexec": "cs2tk_conf", "bind": "cs2tk_bind", "prac": "cs2tk_prac"}
+SAVE = os.path.join(os.environ.get("APPDATA", "."), "cs2toolkit.json")
+MARK_B, MARK_E = "// CS2TK BEGIN", "// CS2TK END"
+
+
+def find_cfg_dir():
+    """Ищет папку game/csgo/cfg у CS2 через Steam."""
+    try:
+        with open(SAVE, encoding="utf-8") as fh:
+            d = json.load(fh)["cfg"]
+        if os.path.isdir(d):
+            return d
+    except Exception:
+        pass
+    libs = []
+    try:
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam")
+        sp = winreg.QueryValueEx(k, "SteamPath")[0]
+        libs.append(sp)
+        with open(os.path.join(sp, "steamapps", "libraryfolders.vdf"), encoding="utf-8", errors="ignore") as fh:
+            libs += [m.replace("\\\\", "\\") for m in re.findall(r'"path"\s+"([^"]+)"', fh.read())]
+    except Exception:
+        pass
+    for lib in libs:
+        d = os.path.join(lib, "steamapps", "common", "Counter-Strike Global Offensive", "game", "csgo", "cfg")
+        if os.path.isdir(d):
+            return d
+    return None
+
+
+def save_cfg_dir(d):
+    try:
+        with open(SAVE, "w", encoding="utf-8") as fh:
+            json.dump({"cfg": d}, fh)
+    except OSError:
+        pass
+
+
+def update_autoexec(d):
+    """Добавляет в autoexec.cfg блок с exec наших файлов и биндами F10/F11."""
+    p = os.path.join(d, "autoexec.cfg")
+    try:
+        with open(p, encoding="utf-8", errors="ignore") as fh:
+            old = fh.read()
+    except OSError:
+        old = ""
+    old = re.sub(r"// CS2TK BEGIN.*?// CS2TK END\n?", "", old, flags=re.S).rstrip() + "\n"
+    ex = [n for k, n in FILES.items() if k != "prac" and os.path.exists(os.path.join(d, n + ".cfg"))]
+    block = [MARK_B] + [f"exec {n}" for n in ex]
+    if ex:
+        block.append(f'bind "{APPLY_KEY}" "' + "; ".join(f"exec {n}" for n in ex) + '"')
+    if os.path.exists(os.path.join(d, FILES["prac"] + ".cfg")):
+        block.append(f'bind "{PRAC_KEY}" "exec {FILES["prac"]}"')
+    block.append(MARK_E)
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write(old + "\n".join(block) + "\n")
 
 
 def hotkey_thread():
@@ -111,7 +176,8 @@ class App:
         W, H = 520, 640
         r.geometry(f"{W}x{H}+{r.winfo_screenwidth() - W - 30}+50")
         self.visible = False
-        self.status = tk.StringVar(value="Готово. Копируй и вставляй в консоль CS2 (Ctrl+V).")
+        self.status = tk.StringVar(value="Готово. Жми «Применить в игре» или копируй команды.")
+        self.cfgdir = find_cfg_dir()
 
         hd = tk.Frame(r, bg=BG)
         hd.pack(fill="x", padx=8, pady=(8, 4))
@@ -143,6 +209,7 @@ class App:
         self.tab_list("Конфиг", CFG, "autoexec")
         self.tab_list("Практика", PRAC, "prac")
         self.tab_list("Бинды", BINDS, "bind")
+        self.tab_link()
         self.show("Прицел")
         self.show_window()
         threading.Thread(target=hotkey_thread, daemon=True).start()
@@ -184,6 +251,79 @@ class App:
         self.r.clipboard_append(text)
         self.r.update()
         self.status.set("Скопировано. Вставь в консоль CS2 (клавиша ~) через Ctrl+V.")
+
+    # ---------- связь с игрой ----------
+    def ask_dir(self):
+        d = filedialog.askdirectory(parent=self.r, title="Выбери папку ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg")
+        if d and os.path.isdir(d):
+            self.cfgdir = d
+            save_cfg_dir(d)
+            return d
+        return None
+
+    def netcon(self, cmd):
+        """Отправляет команду в консоль игры через её же порт (-netconport)."""
+        try:
+            sk = socket.create_connection(("127.0.0.1", NETPORT), timeout=0.6)
+            sk.sendall((cmd + "\n").encode("utf-8"))
+            sk.close()
+            return True
+        except OSError:
+            return False
+
+    def apply(self, kind, text):
+        d = self.cfgdir or self.ask_dir()
+        if not d:
+            self.status.set("Папка cfg не найдена. Открой вкладку СВЯЗЬ и выбери её.")
+            return
+        name = FILES[kind]
+        try:
+            with open(os.path.join(d, name + ".cfg"), "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+            update_autoexec(d)
+        except OSError as e:
+            self.status.set(f"Не удалось записать файл: {e}")
+            return
+        if self.netcon("exec " + name):
+            self.status.set("Применено в игре ✓")
+        else:
+            key = PRAC_KEY if kind == "prac" else APPLY_KEY
+            self.status.set(f"Сохранено. В игре нажми {key} (или включи автоприменение во вкладке СВЯЗЬ).")
+
+    def apply_pro(self):
+        s = self.lb.curselection()
+        if not s:
+            return
+        n, c = PRO[s[0]]
+        if self.netcon("apply_crosshair_code " + c):
+            self.status.set(f"Код {n} отправлен в игру. Если прицел не сменился, вставь код через Импорт.")
+        else:
+            self.copy(c)
+            self.status.set(f"Игра не на связи. Код {n} скопирован: вставь его в Импорт прицела.")
+
+    def tab_link(self):
+        f = self.add_tab("Связь")
+        self.lbl(f, "Чтобы «Применить в игре» работало само, без клавиш:\n\n"
+                    "1. Steam → CS2 → Свойства → Параметры запуска.\n"
+                    f"2. Вставь туда:  -netconport {NETPORT}\n"
+                    "3. Перезапусти CS2 и нажми «Проверить связь».",
+                 justify="left").pack(anchor="w", padx=8, pady=10)
+        self.info = self.lbl(f, "", color=AC, justify="left", wraplength=480)
+        self.info.pack(anchor="w", padx=8, pady=8)
+        bf = tk.Frame(f, bg=CARD)
+        bf.pack(pady=6)
+        self.btn(bf, "Копировать параметр", lambda: self.copy(f"-netconport {NETPORT}")).pack(side="left", padx=4)
+        self.btn(bf, "Проверить связь", self.check_link).pack(side="left", padx=4)
+        self.btn(bf, "Папка cfg", lambda: (self.ask_dir(), self.check_link())).pack(side="left", padx=4)
+        self.lbl(f, f"Без связи: программа сохраняет файлы в папку cfg, а в игре\n"
+                    f"{APPLY_KEY} применяет прицел, конфиг и бинды, {PRAC_KEY} практику.",
+                 justify="left").pack(anchor="w", padx=8, pady=8)
+        self.check_link()
+
+    def check_link(self):
+        d = self.cfgdir or "не найдена, нажми «Папка cfg»"
+        link = "есть ✓" if self.netcon("echo CS2 Toolkit connected") else "нет (нужен параметр запуска)"
+        self.info.config(text=f"Папка cfg: {d}\nСвязь с игрой: {link}")
 
     # ---------- вкладки ----------
     def add_tab(self, name):
@@ -236,7 +376,10 @@ class App:
                        command=self.draw_cross).pack(anchor="w", padx=8)
         self.cout = self.out(f)
         self.cout.pack(fill="x", padx=8, pady=6)
-        self.btn(f, "Копировать команды", lambda: self.copy(self.cmd_text)).pack(pady=4)
+        bf = tk.Frame(f, bg=CARD)
+        bf.pack(pady=4)
+        self.btn(bf, "Применить в игре", lambda: self.apply("cross", self.cmd_text)).pack(side="left", padx=4)
+        self.btn(bf, "Копировать", lambda: self.copy(self.cmd_text)).pack(side="left", padx=4)
         self.ready = True
         self.draw_cross()
 
@@ -281,7 +424,10 @@ class App:
             self.lb.insert("end", f"  {n}")
         self.lb.pack(fill="x", padx=8)
         self.lb.bind("<Double-Button-1>", lambda e: self.copy_pro())
-        self.btn(f, "Копировать код", self.copy_pro).pack(pady=8)
+        bf = tk.Frame(f, bg=CARD)
+        bf.pack(pady=8)
+        self.btn(bf, "Применить в игре", self.apply_pro).pack(side="left", padx=4)
+        self.btn(bf, "Копировать код", self.copy_pro).pack(side="left", padx=4)
 
     def copy_pro(self):
         s = self.lb.curselection()
@@ -366,7 +512,10 @@ class App:
             o.config(text=text["v"])
 
         refresh()
-        self.btn(f, "Копировать", lambda: self.copy(text["v"])).pack(pady=4)
+        bf = tk.Frame(f, bg=CARD)
+        bf.pack(pady=4)
+        self.btn(bf, "Применить в игре", lambda: self.apply(kind, text["v"])).pack(side="left", padx=4)
+        self.btn(bf, "Копировать", lambda: self.copy(text["v"])).pack(side="left", padx=4)
 
 
 if __name__ == "__main__":
