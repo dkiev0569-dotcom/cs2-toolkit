@@ -347,6 +347,46 @@ class App:
         link = "есть ✓" if self.netcon("echo CS2 Toolkit connected") else "нет (нужен параметр запуска)"
         self.info.config(text=f"Папка cfg: {d}\nСвязь с игрой: {link}")
 
+    # ---------- радужный прицел ----------
+    def rainbow_toggle(self):
+        if self.rb_on.get():
+            try:
+                self.rb_sock = socket.create_connection(("127.0.0.1", NETPORT), timeout=0.6)
+                self.rb_sock.sendall(b"cl_crosshairstyle 4; cl_crosshaircolor 5\n")
+            except OSError:
+                self.rb_on.set(False)
+                self.status.set("Для радужного прицела нужна связь с игрой: открой вкладку СВЯЗЬ.")
+                return
+            self.status.set("Радужный прицел включён.")
+            self.rainbow_tick()
+        else:
+            self.rainbow_stop("Радужный прицел выключен.")
+
+    def rainbow_stop(self, msg):
+        self.rb_on.set(False)
+        if self.rb_sock:
+            try:
+                self.rb_sock.sendall((self.cmd_text + "\n").encode("utf-8"))
+                self.rb_sock.close()
+            except OSError:
+                pass
+            self.rb_sock = None
+        self.status.set(msg)
+
+    def rainbow_tick(self):
+        if not self.rb_on.get():
+            return
+        self.rb_hue = (self.rb_hue + self.rb_speed.get()) % 360
+        r_, g_, b_ = hue_rgb(self.rb_hue)
+        try:
+            self.rb_sock.sendall(
+                f"cl_crosshaircolor_r {r_}; cl_crosshaircolor_g {g_}; cl_crosshaircolor_b {b_}\n".encode("utf-8"))
+        except (OSError, AttributeError):
+            self.rainbow_stop("Связь с игрой потеряна, радуга остановлена.")
+            return
+        self.sc["Цвет (оттенок)"].set(self.rb_hue)
+        self.r.after(100, self.rainbow_tick)
+
     # ---------- вкладки ----------
     def add_tab(self, name):
         f = tk.Frame(self.body, bg=CARD, highlightbackground="#263040", highlightthickness=1)
@@ -396,6 +436,18 @@ class App:
         tk.Checkbutton(f, text="Точка в центре", variable=self.dot, bg=CARD, fg=TX, selectcolor=IN,
                        activebackground=CARD, activeforeground=TX, font=FONT,
                        command=self.draw_cross).pack(anchor="w", padx=8)
+        self.rb_on = tk.BooleanVar(value=False)
+        self.rb_hue, self.rb_sock = 0.0, None
+        tk.Checkbutton(f, text="Радужный прицел (нужна связь с игрой)", variable=self.rb_on, bg=CARD, fg=AC,
+                       selectcolor=IN, activebackground=CARD, activeforeground=AC, font=BOLD,
+                       command=self.rainbow_toggle).pack(anchor="w", padx=8)
+        rw = tk.Frame(f, bg=CARD)
+        rw.pack(fill="x", padx=8)
+        self.lbl(rw, "Скорость радуги", width=14, anchor="w").pack(side="left")
+        self.rb_speed = tk.Scale(rw, from_=1, to=20, orient="horizontal", bg=CARD, fg=TX, troughcolor=IN,
+                                 highlightthickness=0, activebackground=AC, bd=0)
+        self.rb_speed.set(4)
+        self.rb_speed.pack(side="left", fill="x", expand=True)
         self.cout = self.out(f)
         self.cout.pack(fill="x", padx=8, pady=6)
         bf = tk.Frame(f, bg=CARD)
